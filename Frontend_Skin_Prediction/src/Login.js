@@ -9,6 +9,7 @@ function Login() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    setError('');
 
     try {
       const response = await fetch('http://127.0.0.1:5000/api/login', {
@@ -31,64 +32,82 @@ function Login() {
     }
   };
 
-return (
-  <div
-    className="min-h-screen flex items-center justify-center bg-cover bg-center relative"
-    style={{
-      backgroundImage:
-        "url('https://images.unsplash.com/photo-1588776814546-1ffcf47267a5?auto=format&fit=crop&w=1920&q=80')",
-    }}
-  >
-    <div className="absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm"></div>
+  return (
+    <div
+      className="min-h-screen flex items-center justify-center bg-cover bg-center relative"
+      style={{
+        backgroundImage:
+          "url('https://images.unsplash.com/photo-1588776814546-1ffcf47267a5?auto=format&fit=crop&w=1920&q=80')",
+      }}
+    >
+      {/* Overlay */}
+      <div className="absolute inset-0 bg-black bg-opacity-50 backdrop-blur-sm"></div>
 
-    <div className="relative bg-white/20 backdrop-blur-lg  p-8 rounded-2xl max-w-sm text-white">
-      <h2 className="text-3xl font-bold mb-6 text-center tracking-wide">
-        Skin Disease Predictor
-      </h2>
+      {/* Login Card */}
+      <div className="relative bg-white/20 backdrop-blur-lg p-8 rounded-2xl max-w-sm w-full text-white shadow-2xl">
 
-      <form onSubmit={handleLogin} className="space-y-5">
-        <input
-          type="email"
-          placeholder="Email"
-          className="w-full p-3 rounded-lg bg-white/30 placeholder-white text-white focus:outline-none focus:ring-2 focus:ring-blue-400"
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          required
-        />
+        <h2 className="text-3xl font-bold mb-6 text-center tracking-wide">
+          Skin Disease Predictor
+        </h2>
 
-        <input
-          type="password"
-          placeholder="Password"
-          className="w-full p-3 rounded-lg bg-white/30 placeholder-white text-white focus:outline-none focus:ring-2 focus:ring-blue-400"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-          required
-        />
+        <form onSubmit={handleLogin} className="space-y-5">
 
-        <button
-          type="submit"
-          className="w-full bg-blue-600 hover:bg-blue-700 transition py-3 rounded-lg font-semibold shadow-lg"
-        >
-          Login
-        </button>
-      </form>
+          <input
+            type="email"
+            placeholder="Email"
+            className="w-full p-3 rounded-lg bg-white/30 placeholder-white text-white focus:outline-none focus:ring-2 focus:ring-blue-400"
+            value={email}
+            onChange={(e) => setEmail(e.target.value)}
+            required
+          />
 
-      <p className="font-bold mt-5 text-sm text-center">
-        Don’t have an account?{" "}
-        <span
-          onClick={() => navigate("/signup")}
-          className="text-blue-600 font-bold cursor-pointer hover:underline"
-        >
-          Sign Up
-        </span>
-      </p>
+          <input
+            type="password"
+            placeholder="Password"
+            className="w-full p-3 rounded-lg bg-white/30 placeholder-white text-white focus:outline-none focus:ring-2 focus:ring-blue-400"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+          />
 
-      {error && <p className="text-red-300 mt-4 text-center">{error}</p>}
+          <button
+            type="submit"
+            className="w-full bg-blue-600 hover:bg-blue-700 transition py-3 rounded-lg font-semibold shadow-lg"
+          >
+            Login
+          </button>
+
+          {/* ✅ Forgot Password Link */}
+          <p
+            onClick={() => navigate("/forgot-password")}
+            className="text-center text-sm text-blue-300 cursor-pointer hover:underline"
+          >
+            Forgot Password?
+          </p>
+
+        </form>
+
+        {/* Signup Link */}
+        <p className="font-bold mt-5 text-sm text-center">
+          Don’t have an account?{" "}
+          <span
+            onClick={() => navigate("/signup")}
+            className="text-blue-300 font-bold cursor-pointer hover:underline"
+          >
+            Sign Up
+          </span>
+        </p>
+
+        {/* Error Message */}
+        {error && (
+          <p className="text-red-300 mt-4 text-center">
+            {error}
+          </p>
+        )}
+
+      </div>
     </div>
-  </div>
-);
-
-
+  );
 }
 
 export default Login;

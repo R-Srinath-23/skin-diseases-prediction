@@ -1,4 +1,3 @@
-# flask_app.py
 from flask import Flask, request, jsonify
 from flask_cors import CORS
 import mysql.connector
@@ -10,250 +9,278 @@ import io
 import jwt
 import bcrypt
 from functools import wraps
+import secrets
+import smtplib
+from email.mime.text import MIMEText
+from email.mime.multipart import MIMEMultipart
 
 app = Flask(__name__)
-CORS(app, supports_credentials=True, resources={r"/*": {"origins": "*"}})
+CORS(app)
 
-# ===== CONFIG =====
-SECRET_KEY = "CHANGE_THIS_SECRET_TO_SOMETHING_RANDOM_!@#2025"
-JWT_EXP_DELTA_HOURS = 24  # token validity
+# ==============================
+# 🔹 CONFIG
+# ==============================
+SECRET_KEY = "CHANGE_THIS_TO_RANDOM_SECRET"
+JWT_EXP_DELTA_HOURS = 24
+RESET_TOKEN_EXP_MINUTES = 15
+
+EMAIL_ADDRESS = "srin2383@gmail.com"
+EMAIL_PASSWORD = "jjpjerxxdspawezf"
+FRONTEND_URL = "http://localhost:3000"
 
 # ==============================
 # 🔹 Database Connection
 # ==============================
 def get_db_connection():
-    connection = mysql.connector.connect(
+    return mysql.connector.connect(
         host="localhost",
         user="root",
         password="Srinath@23",
         database="Skin_Disease_Prediction"
     )
-    return connection
 
 # ==============================
-# 🔹 Helper: token_required decorator
+# 🔹 Email Function
+# ==============================
+def send_reset_email(to_email, reset_token):
+    reset_link = f"{FRONTEND_URL}/reset-password/{reset_token}"
+
+    subject = "Password Reset Request"
+    body = f"""
+Hello,
+
+Click below to reset your password:
+
+{reset_link}
+
+Link expires in 15 minutes.
+"""
+
+    message = MIMEMultipart()
+    message["From"] = EMAIL_ADDRESS
+    message["To"] = to_email
+    message["Subject"] = subject
+    message.attach(MIMEText(body, "plain"))
+
+    server = smtplib.SMTP("smtp.gmail.com", 587)
+    server.starttls()
+    server.login(EMAIL_ADDRESS, EMAIL_PASSWORD)
+    server.send_message(message)
+    server.quit()
+
+# ==============================
+# 🔹 JWT Decorator
 # ==============================
 def token_required(f):
     @wraps(f)
     def decorated(*args, **kwargs):
-        token = None
+        auth_header = request.headers.get("Authorization")
 
-        # Token can come from Authorization header
-        auth_header = request.headers.get('Authorization', None)
-        if auth_header:
-            parts = auth_header.split()
-            if len(parts) == 2 and parts[0].lower() == 'bearer':
-                token = parts[1]
+        if not auth_header or not auth_header.startswith("Bearer "):
+            return jsonify({"error": "Token missing"}), 401
 
-        if not token:
-            return jsonify({"error": "Token is missing!"}), 401
+        token = auth_header.split(" ")[1]
 
         try:
             payload = jwt.decode(token, SECRET_KEY, algorithms=["HS256"])
-            request.user = {
-                "user_id": payload["user_id"],
-                "user_name": payload.get("user_name")
-            }
+            request.user = payload
         except jwt.ExpiredSignatureError:
-            return jsonify({"error": "Token expired. Please login again."}), 401
-        except jwt.InvalidTokenError as e:
-            return jsonify({"error": f"Invalid token: {str(e)}"}), 401
-        except Exception as e:
-            return jsonify({"error": f"Token decode error: {str(e)}"}), 401
+            return jsonify({"error": "Token expired"}), 401
+        except jwt.InvalidTokenError:
+            return jsonify({"error": "Invalid token"}), 401
 
         return f(*args, **kwargs)
+
     return decorated
 
 # ==============================
-# 🔹 SIGN UP API
+# 🔹 SIGNUP (Multiple Users)
 # ==============================
-@app.route('/api/signup', methods=['POST'])
+@app.route("/api/signup", methods=["POST"])
 def signup():
     data = request.get_json()
-    name = data.get('name')
-    email = data.get('email')
-    password = data.get('password')
 
-    if not (name and email and password):
-        return jsonify({"error": "Name, email and password are required."}), 400
+    name = data.get("name")
+    email = data.get("email")
+    password = data.get("password")
 
-    connection = get_db_connection()
-    cursor = connection.cursor(dictionary=True)
+    if not name or not email or not password:
+        return jsonify({"error": "All fields required"}), 400
 
-    cursor.execute("SELECT * FROM Users WHERE email = %s", (email,))
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("SELECT * FROM Users WHERE email=%s", (email,))
     if cursor.fetchone():
-        cursor.close()
-        connection.close()
-        return jsonify({"error": "Email already exists!"}), 400
+        return jsonify({"error": "Email already registered"}), 400
 
-    # Hash password before storing
-    hashed = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt())
-    hashed_str = hashed.decode('utf-8')  # store as text
+    hashed_password = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
 
     cursor.execute("""
         INSERT INTO Users (user_name, email, password)
         VALUES (%s, %s, %s)
-    """, (name, email, hashed_str))
+    """, (name, email, hashed_password))
 
-    connection.commit()
+    conn.commit()
     cursor.close()
-    connection.close()
+    conn.close()
 
-    return jsonify({"message": "User registered successfully!"}), 201
+    return jsonify({"message": "User registered successfully"}), 201
 
 # ==============================
-# 🔹 LOGIN API (returns JWT) — robust handling for old/plain DB values
+# 🔹 LOGIN
 # ==============================
-@app.route('/api/login', methods=['POST'])
+@app.route("/api/login", methods=["POST"])
 def login():
     data = request.get_json()
     email = data.get("email")
     password = data.get("password")
 
-    if not (email and password):
-        return jsonify({"error": "Email and password required."}), 400
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
 
-    connection = get_db_connection()
-    cursor = connection.cursor(dictionary=True)
-
-    cursor.execute("""
-        SELECT user_id, user_name, password
-        FROM Users
-        WHERE email = %s
-    """, (email,))
-
+    cursor.execute("SELECT * FROM Users WHERE email=%s", (email,))
     user = cursor.fetchone()
 
     if not user:
-        cursor.close()
-        connection.close()
         return jsonify({"error": "Invalid email or password"}), 401
 
-    stored_password = user.get("password")  # this should be a string from DB
-
-    # Normalize to str and bytes safely
-    if stored_password is None:
-        cursor.close()
-        connection.close()
+    if not bcrypt.checkpw(password.encode(), user["password"].encode()):
         return jsonify({"error": "Invalid email or password"}), 401
 
-    # Attempt bcrypt check if stored_password looks like a bcrypt hash
-    password_matches = False
-    tried_bcrypt = False
-
-    try:
-        # If stored_password already looks like a bcrypt hash (starts with $2)
-        if isinstance(stored_password, str) and stored_password.startswith("$2"):
-            tried_bcrypt = True
-            stored_bytes = stored_password.encode('utf-8')
-            if bcrypt.checkpw(password.encode('utf-8'), stored_bytes):
-                password_matches = True
-    except ValueError:
-        # bcrypt raised value error (e.g. invalid salt) -> fallthrough to other checks
-        tried_bcrypt = True
-        password_matches = False
-    except Exception:
-        tried_bcrypt = True
-        password_matches = False
-
-    # If bcrypt check not done or failed, try a plain-text comparison (legacy support).
-    # If plain match succeeds, re-hash and update DB to store secure bcrypt hash.
-    if not password_matches:
-        # plain text compare (legacy)
-        try:
-            if password == stored_password:
-                password_matches = True
-
-                # Re-hash this plain password and update DB so next time bcrypt will work
-                new_hashed = bcrypt.hashpw(password.encode('utf-8'), bcrypt.gensalt()).decode('utf-8')
-                try:
-                    update_cursor = connection.cursor()
-                    update_cursor.execute("UPDATE Users SET password = %s WHERE user_id = %s", (new_hashed, user["user_id"]))
-                    connection.commit()
-                    update_cursor.close()
-                except Exception:
-                    # don't fail login if update fails; log would be ideal in production
-                    pass
-        except Exception:
-            password_matches = False
-
-    cursor.close()
-    connection.close()
-
-    if not password_matches:
-        return jsonify({"error": "Invalid email or password"}), 401
-
-    # Create JWT token
     payload = {
         "user_id": user["user_id"],
         "user_name": user["user_name"],
         "exp": datetime.utcnow() + timedelta(hours=JWT_EXP_DELTA_HOURS)
     }
+
     token = jwt.encode(payload, SECRET_KEY, algorithm="HS256")
 
+    cursor.close()
+    conn.close()
+
     return jsonify({
-        "message": "Login successful!",
         "token": token,
-        "user_id": user["user_id"],
         "user_name": user["user_name"]
-    }), 200
+    })
 
 # ==============================
-# 🔹 PREDICT API (Protected)
+# 🔹 FORGOT PASSWORD
+# ==============================
+@app.route("/api/forgot-password", methods=["POST"])
+def forgot_password():
+    data = request.get_json()
+    email = data.get("email")
+
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("SELECT user_id FROM Users WHERE email=%s", (email,))
+    user = cursor.fetchone()
+
+    if user:
+        reset_token = secrets.token_urlsafe(32)
+        expiry = datetime.utcnow() + timedelta(minutes=RESET_TOKEN_EXP_MINUTES)
+
+        cursor.execute("""
+            UPDATE Users
+            SET reset_token=%s, reset_token_expiry=%s
+            WHERE email=%s
+        """, (reset_token, expiry, email))
+
+        conn.commit()
+
+        send_reset_email(email, reset_token)
+
+    cursor.close()
+    conn.close()
+
+    return jsonify({
+        "message": "If email exists, reset link sent."
+    })
+
+# ==============================
+# 🔹 RESET PASSWORD
+# ==============================
+@app.route("/api/reset-password", methods=["POST"])
+def reset_password():
+    data = request.get_json()
+    token = data.get("token")
+    new_password = data.get("password")
+
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("SELECT * FROM Users WHERE reset_token=%s", (token,))
+    user = cursor.fetchone()
+
+    if not user:
+        return jsonify({"error": "Invalid or expired token"}), 400
+
+    if datetime.utcnow() > user["reset_token_expiry"]:
+        return jsonify({"error": "Token expired"}), 400
+
+    hashed_password = bcrypt.hashpw(new_password.encode(), bcrypt.gensalt()).decode()
+
+    cursor.execute("""
+        UPDATE Users
+        SET password=%s,
+            reset_token=NULL,
+            reset_token_expiry=NULL
+        WHERE user_id=%s
+    """, (hashed_password, user["user_id"]))
+
+    conn.commit()
+    cursor.close()
+    conn.close()
+
+    return jsonify({"message": "Password reset successful"})
+
+# ==============================
+# 🔹 PREDICT (USER-SPECIFIC)
 # ==============================
 @app.route("/predict", methods=["POST"])
 @token_required
 def predict():
     if "image" not in request.files:
-        return jsonify({"error": "No image uploaded"}), 400
+        return jsonify({"error": "Image required"}), 400
 
     file = request.files["image"]
-    if file.filename == "":
-        return jsonify({"error": "Empty filename"}), 400
+    img_bytes = file.read()
+    image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
 
-    try:
-        # Read file bytes
-        img_bytes = file.read()
+    label, confidence = predict_image(image)
 
-        # Convert to PIL Image for prediction
-        image = Image.open(io.BytesIO(img_bytes)).convert("RGB")
+    user_id = request.user["user_id"]
 
-        # ML model prediction (you already have this function)
-        label, confidence = predict_image(image)
+    conn = get_db_connection()
+    cursor = conn.cursor()
 
-        # Save prediction to DB (use user_id from token)
-        user_id = request.user["user_id"]
+    cursor.execute("""
+        INSERT INTO Predictions (user_id, image, skin_disease_name, prediction_date)
+        VALUES (%s, %s, %s, NOW())
+    """, (user_id, img_bytes, label))
 
-        connection = get_db_connection()
-        cursor = connection.cursor()
+    conn.commit()
+    cursor.close()
+    conn.close()
 
-        cursor.execute("""
-            INSERT INTO Predictions (user_id, image, skin_disease_name, prediction_date)
-            VALUES (%s, %s, %s, NOW())
-        """, (user_id, img_bytes, label))
-
-        connection.commit()
-        cursor.close()
-        connection.close()
-
-        return jsonify({
-            "prediction": label,
-            "confidence": f"{confidence:.2f}%"
-        }), 200
-
-    except Exception as e:
-        return jsonify({"error": str(e)}), 500
+    return jsonify({
+        "prediction": label,
+        "confidence": f"{confidence:.2f}%"
+    })
 
 # ==============================
-# 🔹 HISTORY API (Protected)
+# 🔹 USER HISTORY
 # ==============================
 @app.route("/api/history", methods=["GET"])
 @token_required
-def get_history():
+def history():
+
     user_id = request.user["user_id"]
 
-    connection = get_db_connection()
-    cursor = connection.cursor(dictionary=True)
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
 
     cursor.execute("""
         SELECT prediction_id, skin_disease_name, image, prediction_date
@@ -264,30 +291,30 @@ def get_history():
 
     records = cursor.fetchall()
 
-    cursor.close()
-    connection.close()
+    history = {}
 
-    grouped_history = {}
+    for r in records:
 
-    for record in records:
-        # Ensure prediction_date is datetime (it should be if column is DATETIME)
-        date_str = record["prediction_date"].strftime("%Y-%m-%d")
+        date = r["prediction_date"].strftime("%Y-%m-%d")
 
-        # Convert image bytes to Base64 string
-        img_base64 = base64.b64encode(record["image"]).decode("utf-8")
+        if date not in history:
+            history[date] = []
 
-        grouped_history.setdefault(date_str, []).append({
-            "prediction_id": record["prediction_id"],
-            "skin_disease_name": record["skin_disease_name"],
-            "image_base64": img_base64,
-            "prediction_date": record["prediction_date"].isoformat()
+        history[date].append({
+            "prediction_id": r["prediction_id"],
+            "skin_disease_name": r["skin_disease_name"],
+            "image_base64": base64.b64encode(r["image"]).decode("utf-8"),
+            "prediction_date": r["prediction_date"].isoformat()
         })
 
-    return jsonify(grouped_history), 200
+    cursor.close()
+    conn.close()
+
+    return jsonify(history)
 
 # ==============================
-# 🔹 Run App
+# 🔹 RUN
 # ==============================
 if __name__ == "__main__":
-    print("✅ Flask server running on http://127.0.0.1:5000")
+    print("✅ Multi-User Flask Backend Running...")
     app.run(debug=True)
